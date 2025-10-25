@@ -1,9 +1,12 @@
 package edu.nu.owaspapivulnlab.config;
 
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.Date;
+
+import javax.crypto.SecretKey;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,18 +20,29 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.filter.OncePerRequestFilter;
-import io.jsonwebtoken.*;
-import io.jsonwebtoken.security.Keys;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.Collections;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.MalformedJwtException;
+import io.jsonwebtoken.UnsupportedJwtException;
+import io.jsonwebtoken.security.Keys;
+import io.jsonwebtoken.security.SignatureException;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 @Configuration
 public class SecurityConfig {
-
     @Value("${app.jwt.secret}")
     private String secret;
+    
+    @Value("${app.jwt.issuer}")
+    private String issuer;
+    
+    @Value("${app.jwt.audience}")
+    private String audience;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -49,7 +63,8 @@ public class SecurityConfig {
                 .anyRequest().authenticated()
         );
 
-        http.addFilterBefore(new JwtFilter(secret), org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
+        http.addFilterBefore(new JwtFilter(secret, issuer, audience), 
+            org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
             .exceptionHandling(eh -> eh
                 .authenticationEntryPoint((request, response, authException) -> {
                     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -62,10 +77,16 @@ public class SecurityConfig {
         return http.build();
     }
 
-    // Minimal JWT filter (VULNERABILITY: weak validation - no audience, issuer checks; long TTL)
     static class JwtFilter extends OncePerRequestFilter {
-        private final String secret;
-        JwtFilter(String secret) { this.secret = secret; }
+        private final SecretKey key;
+        private final String issuer;
+        private final String audience;
+
+        JwtFilter(String secret, String issuer, String audience) {
+            this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+            this.issuer = issuer;
+            this.audience = audience;
+        }
 
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -75,28 +96,36 @@ public class SecurityConfig {
                 if (auth != null && auth.startsWith("Bearer ")) {
                     String token = auth.substring(7);
                     try {
-                        Claims c = Jwts.parserBuilder()
-                                .setSigningKey(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8)))
-                                .requireIssuer("owasp-api-vuln-lab")
-                                .requireAudience("api")
+                        // Enhanced JWT validation
+                        Claims claims = Jwts.parserBuilder()
+                                .setSigningKey(key)
+                                .requireIssuer(issuer)
+                                .requireAudience(audience)
                                 .build()
                                 .parseClaimsJws(token)
                                 .getBody();
 
-                        String user = c.getSubject();
-                        String role = (String) c.get("role");
+                        // Check expiration explicitly
+                        Date expiration = claims.getExpiration();
+                        if (expiration != null && expiration.before(new Date())) {
+                            throw new ExpiredJwtException(null, claims, "Token has expired");
+                        }
+
+                        String user = claims.getSubject();
+                        String role = (String) claims.get("role");
                         
                         if (user != null) {
-                            UsernamePasswordAuthenticationToken authn = new UsernamePasswordAuthenticationToken(
+                            UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                                 user, 
                                 null,
                                 role != null ? Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + role)) : Collections.emptyList()
                             );
-                            SecurityContextHolder.getContext().setAuthentication(authn);
+                            SecurityContextHolder.getContext().setAuthentication(authentication);
                         }
-                    } catch (JwtException e) {
+                    } catch (ExpiredJwtException | UnsupportedJwtException | MalformedJwtException | SignatureException | IllegalArgumentException e) {
                         SecurityContextHolder.clearContext();
                         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                        response.getWriter().write("JWT validation failed: " + e.getMessage());
                         return;
                     }
                 }
@@ -104,6 +133,7 @@ public class SecurityConfig {
             } catch (Exception e) {
                 SecurityContextHolder.clearContext();
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                response.getWriter().write("Authentication failed: " + e.getMessage());
             }
         }
     }
