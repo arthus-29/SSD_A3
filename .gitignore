@@ -1,0 +1,73 @@
+# =========================
+# Java & Maven
+# =========================
+target/
+!.mvn/wrapper/maven-wrapper.jar
+**/logs/
+*.log
+*.class
+*.jar
+*.war
+*.ear
+
+# =========================
+# IDEs and Editors
+# =========================
+# IntelliJ IDEA
+.idea/
+*.iml
+out/
+
+# Eclipse
+.project
+.classpath
+.settings/
+
+# VS Code
+.vscode/
+
+# NetBeans
+nbproject/private/
+build/
+nbbuild/
+dist/
+nbdist/
+.nb-gradle/
+
+# =========================
+# OS-specific files
+# =========================
+.DS_Store
+Thumbs.db
+
+# =========================
+# Environment & Credentials
+# =========================
+*.env
+*.properties
+application-*.yml
+application-*.yaml
+application-*.properties
+# (optional) If you store secrets in these:
+# src/main/resources/application.properties
+# src/main/resources/application.yml
+
+# =========================
+# H2 or other databases
+# =========================
+*.db
+*.mv.db
+*.trace.db
+
+# =========================
+# Test artifacts
+# =========================
+test-output/
+surefire-reports/
+
+# =========================
+# JWT keys / Secrets (if used)
+# =========================
+*.key
+*.pem
+*.crt
