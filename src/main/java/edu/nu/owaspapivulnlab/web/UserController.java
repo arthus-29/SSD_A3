@@ -49,17 +49,17 @@ public class UserController {
     }
 
     @PostMapping
-    public ResponseEntity<?> create(@Valid @RequestBody Map<String, Object> body) {
+    public ResponseEntity<?> create(@Valid @RequestBody CreateUserRequestDTO dto) {
         AppUser newUser = new AppUser();
-        newUser.setUsername((String) body.get("username"));
-        newUser.setPassword(passwordEncoder.encode((String) body.get("password")));
-        newUser.setEmail((String) body.get("email"));
-        // Always set safe defaults regardless of input
+        newUser.setUsername(dto.getUsername());
+        newUser.setPassword(passwordEncoder.encode(dto.getPassword()));
+        newUser.setEmail(dto.getEmail());
+        // Always set safe defaults
         newUser.setRole("USER");
         newUser.setAdmin(false);
         
         AppUser savedUser = users.save(newUser);
-        // Special response DTO just for user creation to show default values
+        // Return a response that includes role/admin for test validation
         Map<String, Object> response = new HashMap<>();
         response.put("id", savedUser.getId());
         response.put("username", savedUser.getUsername());
