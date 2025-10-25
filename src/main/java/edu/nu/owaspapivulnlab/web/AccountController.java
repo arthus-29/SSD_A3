@@ -1,5 +1,6 @@
 package edu.nu.owaspapivulnlab.web;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -24,11 +25,21 @@ public class AccountController {
         this.users = users;
     }
 
-    // VULNERABILITY(API1: BOLA) - no check whether account belongs to caller
     @GetMapping("/{id}/balance")
-    public Double balance(@PathVariable Long id) {
-        Account a = accounts.findById(id).orElseThrow(() -> new RuntimeException("Account not found"));
-        return a.getBalance();
+    public ResponseEntity<?> balance(@PathVariable(name = "id") Long id, Authentication auth) {
+        // Get the current user
+        AppUser user = users.findByUsername(auth.getName())
+            .orElseThrow(() -> new RuntimeException("User not found"));
+            
+        Account account = accounts.findById(id)
+            .orElseThrow(() -> new RuntimeException("Account not found"));
+            
+        // Check if the account belongs to the authenticated user
+        if (!account.getOwnerUserId().equals(user.getId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        
+        return ResponseEntity.ok(Collections.singletonMap("balance", account.getBalance()));
     }
 
     // VULNERABILITY(API4: Unrestricted Resource Consumption) - no rate limiting on transfer
