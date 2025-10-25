@@ -1,48 +1,29 @@
 package edu.nu.owaspapivulnlab.config;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.Collections;
-import java.util.Date;
-
-import javax.crypto.SecretKey;
-
-import org.springframework.beans.factory.annotation.Value;
+import edu.nu.owaspapivulnlab.service.JwtService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpMethod;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.web.filter.OncePerRequestFilter;
-
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.MalformedJwtException;
-import io.jsonwebtoken.UnsupportedJwtException;
-import io.jsonwebtoken.security.Keys;
-import io.jsonwebtoken.security.SignatureException;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpMethod;
 
 @Configuration
+@EnableWebSecurity
 public class SecurityConfig {
-    @Value("${app.jwt.secret}")
-    private String secret;
-    
-    @Value("${app.jwt.issuer}")
-    private String issuer;
-    
-    @Value("${app.jwt.audience}")
-    private String audience;
+
+    @Autowired
+    private JwtService jwtService;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -50,91 +31,72 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
-        http.csrf(csrf -> csrf.disable())
-            .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-            .headers(h -> h.frameOptions(f -> f.disable()));
-
-        http.authorizeHttpRequests(reg -> reg
-                .requestMatchers("/api/auth/**", "/h2-console/**").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/users").permitAll()
-                .requestMatchers("/api/admin/**").hasRole("ADMIN")
-                .requestMatchers(HttpMethod.DELETE, "/api/users/**").hasRole("ADMIN")
-                .anyRequest().authenticated()
-        );
-
-        http.addFilterBefore(new JwtFilter(secret, issuer, audience), 
-            org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter.class)
-            .exceptionHandling(eh -> eh
-                .authenticationEntryPoint((request, response, authException) -> {
-                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                })
-                .accessDeniedHandler((request, response, accessDeniedException) -> {
-                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                })
-            );
-
-        return http.build();
+    public AuthenticationEntryPoint authenticationEntryPoint() {
+        return (request, response, authException) -> {
+            response.setStatus(HttpStatus.UNAUTHORIZED.value());
+            response.getWriter().write("Unauthorized");
+        };
     }
 
-    static class JwtFilter extends OncePerRequestFilter {
-        private final SecretKey key;
-        private final String issuer;
-        private final String audience;
+    @Bean
+    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        http
+            .csrf(AbstractHttpConfigurer::disable)
+            .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(ex -> ex.authenticationEntryPoint(authenticationEntryPoint()))
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers("/api/auth/**").permitAll()
+                .requestMatchers(HttpMethod.POST, "/api/users").permitAll()  // Allow only user creation
+                .requestMatchers("/api/admin/**").hasAuthority("ROLE_ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/api/users/**").hasAuthority("ROLE_ADMIN")
+                .anyRequest().authenticated()
+            )
+            .addFilterBefore(new JwtFilter(jwtService), UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+}
 
-        JwtFilter(String secret, String issuer, String audience) {
-            this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
-            this.issuer = issuer;
-            this.audience = audience;
-        }
+class JwtFilter extends OncePerRequestFilter {
+    private final JwtService jwtService;
 
-        @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
-                throws ServletException, IOException {
-            try {
-                String auth = request.getHeader("Authorization");
-                if (auth != null && auth.startsWith("Bearer ")) {
-                    String token = auth.substring(7);
-                    try {
-                        // Enhanced JWT validation
-                        Claims claims = Jwts.parserBuilder()
-                                .setSigningKey(key)
-                                .requireIssuer(issuer)
-                                .requireAudience(audience)
-                                .build()
-                                .parseClaimsJws(token)
-                                .getBody();
+    public JwtFilter(JwtService jwtService) {
+        this.jwtService = jwtService;
+    }
 
-                        // Check expiration explicitly
-                        Date expiration = claims.getExpiration();
-                        if (expiration != null && expiration.before(new Date())) {
-                            throw new ExpiredJwtException(null, claims, "Token has expired");
-                        }
-
-                        String user = claims.getSubject();
-                        String role = (String) claims.get("role");
-                        
-                        if (user != null) {
-                            UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
-                                user, 
-                                null,
-                                role != null ? Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + role)) : Collections.emptyList()
-                            );
-                            SecurityContextHolder.getContext().setAuthentication(authentication);
-                        }
-                    } catch (ExpiredJwtException | UnsupportedJwtException | MalformedJwtException | SignatureException | IllegalArgumentException e) {
-                        SecurityContextHolder.clearContext();
-                        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                        response.getWriter().write("JWT validation failed: " + e.getMessage());
-                        return;
-                    }
-                }
-                chain.doFilter(request, response);
-            } catch (Exception e) {
-                SecurityContextHolder.clearContext();
-                response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                response.getWriter().write("Authentication failed: " + e.getMessage());
+    @Override
+    protected void doFilterInternal(jakarta.servlet.http.HttpServletRequest request,
+                                  jakarta.servlet.http.HttpServletResponse response,
+                                  jakarta.servlet.FilterChain filterChain) throws jakarta.servlet.ServletException, java.io.IOException {
+        final String header = request.getHeader("Authorization");
+        
+        // For paths that require authentication, enforce token presence
+        if (header == null || !header.startsWith("Bearer ")) {
+            if (!request.getRequestURI().startsWith("/api/auth") && 
+                !(request.getRequestURI().equals("/api/users") && request.getMethod().equals("POST"))) {
+                response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                response.getWriter().write("Authentication required");
+                return;
             }
+            filterChain.doFilter(request, response);
+            return;
         }
+
+        try {
+            final String token = header.substring(7);
+            final Authentication authentication = jwtService.validateToken(token);
+            if (authentication != null) {
+                org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(authentication);
+            } else {
+                response.setStatus(HttpStatus.UNAUTHORIZED.value());
+                response.getWriter().write("Invalid token");
+                return;
+            }
+        } catch (io.jsonwebtoken.JwtException e) {
+            response.setStatus(HttpStatus.UNAUTHORIZED.value());
+            response.getWriter().write("Invalid token: " + e.getMessage());
+            return;
+        }
+
+        filterChain.doFilter(request, response);
     }
 }

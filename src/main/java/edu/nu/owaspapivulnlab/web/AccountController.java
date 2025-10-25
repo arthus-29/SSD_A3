@@ -62,7 +62,10 @@ public class AccountController {
 
     @GetMapping("/mine")
     public List<AccountResponseDTO> mine(Authentication auth) {
-        AppUser me = users.findByUsername(auth != null ? auth.getName() : "anonymous")
+        if (auth == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Authentication required");
+        }
+        AppUser me = users.findByUsername(auth.getName())
             .orElseThrow(() -> new RuntimeException("User not found"));
         return accounts.findByOwnerUserId(me.getId()).stream()
             .map(AccountResponseDTO::new)
