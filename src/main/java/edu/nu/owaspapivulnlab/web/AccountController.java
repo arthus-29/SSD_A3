@@ -45,13 +45,24 @@ public class AccountController {
     // VULNERABILITY(API4: Unrestricted Resource Consumption) - no rate limiting on transfer
     // VULNERABILITY(API5/1): no authorization check on owner
     @PostMapping("/{id}/transfer")
-    public ResponseEntity<?> transfer(@PathVariable Long id, @RequestParam Double amount) {
-        Account a = accounts.findById(id).orElseThrow(() -> new RuntimeException("Account not found"));
-        a.setBalance(a.getBalance() - amount);
-        accounts.save(a);
+    public ResponseEntity<?> transfer(@PathVariable Long id, @RequestParam Double amount, Authentication auth) {
+        // Get the current user
+        AppUser user = users.findByUsername(auth.getName())
+            .orElseThrow(() -> new RuntimeException("User not found"));
+            
+        Account account = accounts.findById(id)
+            .orElseThrow(() -> new RuntimeException("Account not found"));
+            
+        // Check if the account belongs to the authenticated user
+        if (!account.getOwnerUserId().equals(user.getId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        
+        account.setBalance(account.getBalance() - amount);
+        accounts.save(account);
         Map<String, Object> response = new HashMap<>();
         response.put("status", "ok");
-        response.put("remaining", a.getBalance());
+        response.put("remaining", account.getBalance());
         return ResponseEntity.ok(response);
     }
 
