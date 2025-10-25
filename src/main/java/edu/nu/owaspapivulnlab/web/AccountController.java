@@ -9,9 +9,8 @@ import edu.nu.owaspapivulnlab.model.AppUser;
 import edu.nu.owaspapivulnlab.repo.AccountRepository;
 import edu.nu.owaspapivulnlab.repo.AppUserRepository;
 
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.List;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/accounts")
@@ -39,11 +38,9 @@ public class AccountController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         
-        return ResponseEntity.ok(Collections.singletonMap("balance", account.getBalance()));
+        return ResponseEntity.ok(new AccountResponseDTO(account));
     }
 
-    // VULNERABILITY(API4: Unrestricted Resource Consumption) - no rate limiting on transfer
-    // VULNERABILITY(API5/1): no authorization check on owner
     @PostMapping("/{id}/transfer")
     public ResponseEntity<?> transfer(@PathVariable Long id, @RequestParam Double amount, Authentication auth) {
         // Get the current user
@@ -60,16 +57,15 @@ public class AccountController {
         
         account.setBalance(account.getBalance() - amount);
         accounts.save(account);
-        Map<String, Object> response = new HashMap<>();
-        response.put("status", "ok");
-        response.put("remaining", account.getBalance());
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(new AccountResponseDTO(account));
     }
 
-    // Safe-ish helper to view my accounts (still leaks more than needed)
     @GetMapping("/mine")
-    public Object mine(Authentication auth) {
-        AppUser me = users.findByUsername(auth != null ? auth.getName() : "anonymous").orElse(null);
-        return me == null ? Collections.emptyList() : accounts.findByOwnerUserId(me.getId());
+    public List<AccountResponseDTO> mine(Authentication auth) {
+        AppUser me = users.findByUsername(auth != null ? auth.getName() : "anonymous")
+            .orElseThrow(() -> new RuntimeException("User not found"));
+        return accounts.findByOwnerUserId(me.getId()).stream()
+            .map(AccountResponseDTO::new)
+            .collect(Collectors.toList());
     }
 }
